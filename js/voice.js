@@ -1,6 +1,41 @@
+export const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
+export const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+const MODE_STORAGE_KEY = 'capt_voice_mode_v1';
+
+/**
+ * Voice capture modes:
+ * - 'live': Dedicated SpeechRecognition (no MediaRecorder mic contention on Android Chrome -> instant live transcription)
+ * - 'audio_ai': Dedicated MediaRecorder audio + live RMS waveform -> automatic on-device Whisper transcription on Stop
+ * - 'both': Desktop only — simultaneous MediaRecorder + SpeechRecognition
+ */
+export function hasBrowserSpeechApi() {
+  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+export function getDefaultVoiceMode() {
+  const saved = localStorage.getItem(MODE_STORAGE_KEY);
+  if (saved === 'live' || saved === 'audio_ai' || saved === 'both') {
+    if (saved === 'live' && !hasBrowserSpeechApi()) return 'audio_ai';
+    if (saved === 'both' && IS_MOBILE) return hasBrowserSpeechApi() ? 'live' : 'audio_ai';
+    return saved;
+  }
+  if (IS_MOBILE) {
+    // On Android/Galaxy S26 Chrome, dedicated SpeechRecognition gives instant zero-conflict live transcription
+    return hasBrowserSpeechApi() ? 'live' : 'audio_ai';
+  }
+  return hasBrowserSpeechApi() ? 'both' : 'audio_ai';
+}
+
+export function setSavedVoiceMode(mode) {
+  localStorage.setItem(MODE_STORAGE_KEY, mode);
+}
+
 export class VoiceRecorderController {
   constructor(callbacks = {}) {
     this.onUpdate = callbacks.onUpdate || (() => {});
+    this.mode = callbacks.mode || getDefaultVoiceMode();
+
     this.mediaStream = null;
     this.mediaRecorder = null;
     this.audioContext = null;
@@ -9,21 +44,23 @@ export class VoiceRecorderController {
     this.recognition = null;
     this.rafId = null;
     this.timerId = null;
+    this.pulseTimer = null;
     this.restartTimer = null;
 
     this.isRecording = false;
     this.startTime = 0;
     this.elapsedMs = 0;
     this.committedTranscript = '';
-    this.interimTranscript = '';
+    this.sessionTranscript = '';
     this.waveform = new Array(36).fill(0.08);
     this.statusHint = '';
     this.error = null;
     this.liveSpeechDisabled = false;
+    this.lastSpeechActivity = 0;
   }
 
   get fullTranscript() {
-    return [this.committedTranscript.trim(), this.interimTranscript.trim()]
+    return [this.committedTranscript.trim(), this.sessionTranscript.trim()]
       .filter(Boolean)
       .join(' ');
   }
@@ -31,6 +68,7 @@ export class VoiceRecorderController {
   emit() {
     this.onUpdate({
       isRecording: this.isRecording,
+      mode: this.mode,
       elapsedMs: this.elapsedMs,
       transcript: this.fullTranscript,
       waveform: this.waveform,
@@ -44,42 +82,53 @@ export class VoiceRecorderController {
     if (this.isRecording) return;
     this.chunks = [];
     this.committedTranscript = '';
-    this.interimTranscript = '';
+    this.sessionTranscript = '';
     this.waveform = new Array(36).fill(0.08);
     this.error = null;
     this.elapsedMs = 0;
     this.liveSpeechDisabled = false;
-    this.statusHint = 'Listening…';
+    this.lastSpeechActivity = 0;
+
+    const wantsAudio = this.mode === 'audio_ai' || this.mode === 'both';
+    const wantsLiveSpeech = (this.mode === 'live' || this.mode === 'both') && hasBrowserSpeechApi();
 
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Microphone requires HTTPS (like GitHub Pages or localhost).');
+      if (wantsAudio) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Microphone requires HTTPS (like GitHub Pages or localhost).');
+        }
+        this.mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+        const mimeType = this.pickMimeType();
+        this.mediaRecorder = mimeType
+          ? new MediaRecorder(this.mediaStream, { mimeType })
+          : new MediaRecorder(this.mediaStream);
+        this.mediaRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) this.chunks.push(e.data);
+        };
+        this.mediaRecorder.start(250);
+        this.setupAnalyser(this.mediaStream);
       }
 
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-
-      const mimeType = this.pickMimeType();
-      this.mediaRecorder = mimeType
-        ? new MediaRecorder(this.mediaStream, { mimeType })
-        : new MediaRecorder(this.mediaStream);
-
-      this.mediaRecorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) this.chunks.push(e.data);
-      };
-
-      this.mediaRecorder.start(250);
       this.isRecording = true;
       this.startTime = Date.now();
-
-      this.setupAnalyser(this.mediaStream);
       this.startTimer();
-      this.startSpeechRecognition();
+
+      if (wantsLiveSpeech) {
+        this.statusHint = 'Listening — speak now…';
+        this.startSpeechRecognition();
+        if (!wantsAudio) {
+          this.startSpeechPulseWaveform();
+        }
+      } else {
+        this.statusHint = 'Recording clean audio — will auto-transcribe on Stop';
+      }
+
       this.emit();
     } catch (err) {
       this.cleanup();
@@ -132,9 +181,21 @@ export class VoiceRecorderController {
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
-    } catch {
-      // Waveform is optional; recording still continues cleanly
-    }
+    } catch {}
+  }
+
+  // Smooth visual pulse when running dedicated Live Dictation (without holding getUserMedia on Android)
+  startSpeechPulseWaveform() {
+    clearInterval(this.pulseTimer);
+    this.pulseTimer = setInterval(() => {
+      if (!this.isRecording) return;
+      const speaking = Date.now() - this.lastSpeechActivity < 650;
+      const bar = speaking
+        ? 0.25 + Math.random() * 0.72
+        : 0.1 + Math.random() * 0.12;
+      this.waveform = [...this.waveform.slice(1), bar];
+      this.emit();
+    }, 85);
   }
 
   startTimer() {
@@ -150,7 +211,7 @@ export class VoiceRecorderController {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       this.liveSpeechDisabled = true;
-      this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
+      this.statusHint = 'Live dictation unavailable — switch to Audio + AI mode';
       this.emit();
       return;
     }
@@ -159,67 +220,70 @@ export class VoiceRecorderController {
       if (!this.isRecording || this.liveSpeechDisabled) return;
       try {
         const rec = new SpeechRec();
-        rec.continuous = true;
+        // Critical Android Chrome fix: continuous=false + clean restart prevents duplicated phrases
+        rec.continuous = !IS_ANDROID;
         rec.interimResults = true;
+        rec.maxAlternatives = 1;
         rec.lang = navigator.language || 'en-US';
         this.recognition = rec;
 
+        rec.onstart = () => {
+          if (!this.isRecording) return;
+          this.statusHint = 'Live transcribing…';
+          this.emit();
+        };
+
+        rec.onspeechstart = () => {
+          this.lastSpeechActivity = Date.now();
+        };
+
         rec.onresult = (event) => {
-          let newFinals = '';
-          let liveInterim = '';
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const res = event.results[i];
-            const piece = res[0]?.transcript || '';
-            if (res.isFinal) {
-              newFinals += piece + ' ';
-            } else {
-              liveInterim += piece;
-            }
+          this.lastSpeechActivity = Date.now();
+          let built = '';
+          for (let i = 0; i < event.results.length; i++) {
+            built += (event.results[i][0]?.transcript || '') + ' ';
           }
-          if (newFinals.trim()) {
-            this.committedTranscript = [this.committedTranscript.trim(), newFinals.trim()]
-              .filter(Boolean)
-              .join(' ');
-          }
-          this.interimTranscript = liveInterim;
+          this.sessionTranscript = built.trim();
           this.statusHint = 'Live transcribing…';
           this.emit();
         };
 
         rec.onerror = (event) => {
           if (!this.isRecording) return;
-          const fatal = [
-            'network',
-            'not-allowed',
-            'service-not-allowed',
-            'audio-capture',
-            'language-not-supported'
-          ];
+          if (event.error === 'no-speech' || event.error === 'aborted') {
+            return; // Normal pause — onend will restart cleanly
+          }
+          const fatal = ['network', 'not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'];
           if (fatal.includes(event.error)) {
             this.liveSpeechDisabled = true;
-            this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
+            if (this.mode === 'both') {
+              this.statusHint = 'Recording audio — will auto-transcribe on Stop';
+            } else {
+              this.error = `Speech recognition error (${event.error}). Try switching to Audio + AI mode.`;
+              this.statusHint = '';
+            }
             this.emit();
           }
         };
 
         rec.onend = () => {
-          if (!this.isRecording || this.liveSpeechDisabled) return;
-          if (this.interimTranscript.trim()) {
-            this.committedTranscript = [this.committedTranscript.trim(), this.interimTranscript.trim()]
+          if (this.sessionTranscript.trim()) {
+            this.committedTranscript = [this.committedTranscript.trim(), this.sessionTranscript.trim()]
               .filter(Boolean)
               .join(' ');
-            this.interimTranscript = '';
+            this.sessionTranscript = '';
           }
+          if (!this.isRecording || this.liveSpeechDisabled) return;
           clearTimeout(this.restartTimer);
           this.restartTimer = setTimeout(() => {
             if (this.isRecording && !this.liveSpeechDisabled) launchSession();
-          }, 260);
+          }, IS_ANDROID ? 120 : 220);
         };
 
         rec.start();
-      } catch {
+      } catch (err) {
         this.liveSpeechDisabled = true;
-        this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
+        this.error = err?.message || 'Could not start speech recognition. Try Audio + AI mode.';
         this.emit();
       }
     };
@@ -235,6 +299,7 @@ export class VoiceRecorderController {
     const durationMs = Math.max(200, Date.now() - this.startTime);
     this.elapsedMs = durationMs;
     clearInterval(this.timerId);
+    clearInterval(this.pulseTimer);
     clearTimeout(this.restartTimer);
     cancelAnimationFrame(this.rafId);
 
@@ -278,7 +343,7 @@ export class VoiceRecorderController {
     this.cleanup();
     this.chunks = [];
     this.committedTranscript = '';
-    this.interimTranscript = '';
+    this.sessionTranscript = '';
     this.elapsedMs = 0;
     this.statusHint = '';
     this.error = null;
@@ -288,6 +353,7 @@ export class VoiceRecorderController {
 
   cleanup() {
     clearInterval(this.timerId);
+    clearInterval(this.pulseTimer);
     clearTimeout(this.restartTimer);
     cancelAnimationFrame(this.rafId);
     if (this.recognition) {

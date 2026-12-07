@@ -35,8 +35,13 @@ async function getWhisperPipeline(onProgress = () => {}) {
 
       const pipe = await pipeline(
         'automatic-speech-recognition',
-        'Xenova/whisper-tiny',
+        'onnx-community/whisper-tiny',
         {
+          device: 'wasm',
+          dtype: {
+            encoder_model: 'fp32',
+            decoder_model_merged: 'q4'
+          },
           progress_callback: (info) => {
             if (!info) return;
             if (info.status === 'progress' && typeof info.progress === 'number') {
@@ -65,19 +70,12 @@ export async function transcribeAudioBlob(blob, onProgress = () => {}) {
   onProgress('Transcribing audio on-device…');
 
   const pcm16k = await decodeBlobTo16kMonoFloat32(blob);
-  const langPrefix = (navigator.language || 'en').split('-')[0].toLowerCase();
 
-  // Whisper multilingual supports automatic/hinted language + punctuation
-  const options = {
+  // Let multilingual whisper-tiny auto-detect spoken language (EN/ES/PT/etc.)
+  const output = await transcriber(pcm16k, {
     chunk_length_s: 30,
     stride_length_s: 5,
     task: 'transcribe'
-  };
-  if (langPrefix && langPrefix.length === 2) {
-    options.language = langPrefix;
-  }
-
-  const output = await transcriber(pcm16k, options);
-  const text = (output?.text || '').trim();
-  return text;
+  });
+  return (output?.text || '').trim();
 }

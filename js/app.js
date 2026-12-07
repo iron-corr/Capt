@@ -20,7 +20,14 @@ import {
   testCloudEndpoint
 } from './sync.js';
 import { transcribeAudioBlob } from './transcriber.js';
-import { AudioPlaybackController, VoiceRecorderController } from './voice.js';
+import {
+  AudioPlaybackController,
+  getDefaultVoiceMode,
+  hasBrowserSpeechApi,
+  IS_MOBILE,
+  setSavedVoiceMode,
+  VoiceRecorderController
+} from './voice.js';
 
 const STATUSES = [
   { id: 'SPARK', label: 'Spark', color: '#fbbf24' },
@@ -278,7 +285,7 @@ function renderInbox() {
   els.searchBarWrap.classList.toggle('hidden', !state.searchOpen);
 
   const { tabIdeas, filtered } = getFilteredIdeas();
-  els.ideaCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'idea' : 'ideas'}`;
+  els.ideaCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'idea' : 'ideas'} · v3`;
 
   // Filter rail
   const allTags = Array.from(new Set(tabIdeas.flatMap((i) => i.tags || []))).sort();
@@ -662,30 +669,58 @@ function drawWaveform(canvas, bars) {
   });
 }
 
-async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
+async function openVoiceCaptureSheet(target = 'NEW_IDEA', overrideMode = null) {
   audioPlayer.stop();
   haptic(18);
   const isNew = target === 'NEW_IDEA';
   let selectedStatus = 'SPARK';
+  let selectedMode = overrideMode || getDefaultVoiceMode();
   let finalizedBlob = null;
   let finalizedDurationMs = 0;
   let isReviewMode = false;
+
+  const modeButtonsHtml = IS_MOBILE
+    ? `
+      <div class="segmented" id="vc-mode-switch" style="align-self:flex-start">
+        ${
+          hasBrowserSpeechApi()
+            ? `<button class="seg-btn ${selectedMode === 'live' ? 'active' : ''}" data-vc-mode="live">Live Text</button>`
+            : ''
+        }
+        <button class="seg-btn ${selectedMode === 'audio_ai' ? 'active' : ''}" data-vc-mode="audio_ai">Audio + AI</button>
+      </div>
+    `
+    : `
+      <div class="segmented" id="vc-mode-switch" style="align-self:flex-start">
+        ${
+          hasBrowserSpeechApi()
+            ? `<button class="seg-btn ${selectedMode === 'both' ? 'active' : ''}" data-vc-mode="both">Live + Audio</button>`
+            : ''
+        }
+        <button class="seg-btn ${selectedMode === 'audio_ai' ? 'active' : ''}" data-vc-mode="audio_ai">Audio + AI</button>
+      </div>
+    `;
 
   openSheet(`
     <div class="sheet-head">
       <div class="sheet-title-row">
         <span id="vc-dot" class="rec-dot live"></span>
-        <span>${isNew ? 'Voice Spark' : 'Voice Follow-Up'}</span>
+        <span>${isNew ? 'Voice Capt' : 'Voice Follow-Up'}</span>
         <span id="vc-timer" class="rec-timer">00:00</span>
       </div>
       <button id="vc-close" class="icon-btn" aria-label="Cancel">✕</button>
     </div>
+    ${modeButtonsHtml}
     <p id="vc-hint" class="hint-text">Listening…</p>
     <div id="vc-error" class="status-banner err hidden"></div>
     <div id="vc-wave-wrap" class="waveform-box">
       <canvas id="vc-canvas" class="waveform-canvas"></canvas>
     </div>
-    <textarea id="vc-transcript" class="sheet-textarea" placeholder="Speak your idea… live transcript appears here (editable anytime)."></textarea>
+    <textarea id="vc-transcript" class="sheet-textarea" placeholder="${
+      selectedMode === 'audio_ai'
+        ? 'Speak freely — audio will auto-transcribe on-device when you stop…'
+        : 'Speak your idea… live transcript appears here automatically.'
+    }"></textarea>
     ${
       isNew
         ? `<div id="vc-status-row" class="filter-rail" style="padding:0">
@@ -700,8 +735,24 @@ async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
       <button id="vc-stop-edit" class="btn-outline flex-1">Stop & Edit</button>
       <button id="vc-done-save" class="btn-primary flex-1">✓ Done & Save</button>
     </div>
-    <button id="vc-save-final" class="btn-primary hidden">✓ Save Spark</button>
+    <button id="vc-save-final" class="btn-primary hidden">✓ Save Capt</button>
   `);
+
+  const modeSwitchEl = document.getElementById('vc-mode-switch');
+  if (modeSwitchEl) {
+    modeSwitchEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-vc-mode]');
+      if (!btn) return;
+      const nextMode = btn.getAttribute('data-vc-mode');
+      if (nextMode === selectedMode) return;
+      setSavedVoiceMode(nextMode);
+      if (activeRecorder) {
+        activeRecorder.cancel();
+        activeRecorder = null;
+      }
+      openVoiceCaptureSheet(target, nextMode);
+    });
+  }
 
   const dotEl = document.getElementById('vc-dot');
   const timerEl = document.getElementById('vc-timer');
@@ -804,6 +855,7 @@ async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
   };
 
   activeRecorder = new VoiceRecorderController({
+    mode: selectedMode,
     onUpdate: (snap) => {
       if (!isReviewMode) {
         timerEl.textContent = formatDuration(snap.elapsedMs);
@@ -1392,7 +1444,17 @@ window.addEventListener('offline', updateOnlineBadge);
 
 async function boot() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let reloadedOnUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloadedOnUpdate) {
+        reloadedOnUpdate = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 
   await refreshIdeas();
