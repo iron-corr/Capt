@@ -1,0 +1,41 @@
+{
+  "name": "Capt — Voice Idea Capture",
+  "short_name": "Capt",
+  "description": "Voice-first, offline-ready AMOLED idea capture app for Samsung Galaxy S26 with Cloud Sync.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Record Voice Capt",
+      "short_name": "Voice Capt",
+      "description": "Jump straight into voice recording",
+      "url": "./?action=record",
+      "icons": [{ "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    },
+    {
+      "name": "Type Text Capt",
+      "short_name": "Text Capt",
+      "description": "Quickly type an idea",
+      "url": "./?action=text",
+      "icons": [{ "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    }
+  ]
+}

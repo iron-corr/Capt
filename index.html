@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Capt — Voice Idea Capture</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- INBOX VIEW -->
+    <section id="inbox-view" class="view active">
+      <header class="top-header">
+        <div>
+          <h1 class="brand-title">Capt</h1>
+          <div class="brand-sub">
+            <span id="idea-count">0 ideas</span>
+            <span id="offline-pill" class="offline-pill hidden">Offline</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <div class="segmented" role="tablist">
+            <button id="tab-inbox" class="seg-btn active" role="tab">Inbox</button>
+            <button id="tab-archive" class="seg-btn" role="tab">Archive</button>
+          </div>
+          <button id="btn-cloud-settings" class="icon-btn" title="Cloud Sync Settings" aria-label="Cloud Sync Settings">
+            <svg id="cloud-header-icon" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/>
+            </svg>
+            <span id="cloud-pending-dot" class="badge-dot hidden"></span>
+          </button>
+          <button id="btn-export-menu" class="icon-btn" title="Export Ideas" aria-label="Export Ideas">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6a2 2 0 0 1-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="filter-rail" class="filter-rail" aria-label="Filter ideas"></div>
+
+      <main id="inbox-list" class="feed-list"></main>
+
+      <!-- ONE-HANDED BOTTOM DOCK -->
+      <div class="bottom-dock-wrap">
+        <div id="search-bar-wrap" class="thumb-search hidden">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" class="accent-icon">
+            <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+          </svg>
+          <input id="search-input" type="search" placeholder="Search transcripts, notes, #tags…" autocomplete="off" />
+          <button id="btn-close-search" class="mini-icon-btn" aria-label="Clear search">✕</button>
+        </div>
+
+        <div class="bottom-dock">
+          <button id="btn-toggle-search" class="dock-secondary" aria-label="Search ideas">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+            </svg>
+          </button>
+
+          <button id="btn-hero-mic" class="dock-hero-mic" aria-label="Record voice idea">
+            <span class="dock-hero-inner">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"/>
+              </svg>
+            </span>
+          </button>
+
+          <button id="btn-quick-text" class="dock-secondary" aria-label="Type text idea">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- DETAIL VIEW -->
+    <section id="detail-view" class="view">
+      <header class="detail-header">
+        <button id="btn-detail-back" class="icon-btn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+          </svg>
+        </button>
+        <div class="detail-header-actions">
+          <button id="btn-detail-save" class="pill-primary hidden">Save</button>
+          <button id="btn-detail-pin" class="icon-btn" title="Pin">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z"/>
+            </svg>
+          </button>
+          <button id="btn-detail-share" class="icon-btn" title="Share Markdown">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6a2 2 0 0 1-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z"/>
+            </svg>
+          </button>
+          <button id="btn-detail-archive" class="icon-btn" title="Archive">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/>
+            </svg>
+          </button>
+          <button id="btn-detail-delete" class="icon-btn danger-icon" title="Delete">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="detail-content" class="detail-scroll"></div>
+
+      <div class="detail-followup-dock">
+        <button id="btn-followup-voice" class="btn-primary flex-1">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor">
+            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"/>
+          </svg>
+          <span>Voice Follow-Up</span>
+        </button>
+        <button id="btn-followup-text" class="btn-square" aria-label="Type follow-up">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+            <path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- MODAL SHEET OVERLAY -->
+    <div id="sheet-backdrop" class="sheet-backdrop hidden">
+      <div id="sheet-panel" class="sheet-panel" role="dialog" aria-modal="true"></div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
