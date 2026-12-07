@@ -285,7 +285,7 @@ function renderInbox() {
   els.searchBarWrap.classList.toggle('hidden', !state.searchOpen);
 
   const { tabIdeas, filtered } = getFilteredIdeas();
-  els.ideaCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'idea' : 'ideas'} · v3`;
+  els.ideaCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'idea' : 'ideas'} · v4`;
 
   // Filter rail
   const allTags = Array.from(new Set(tabIdeas.flatMap((i) => i.tags || []))).sort();
@@ -1037,27 +1037,39 @@ function openTextCaptureSheet(target = 'NEW_IDEA') {
   };
 }
 
-function openCloudSettingsSheet() {
+function openCloudSettingsSheet(overrideProvider = null) {
   const cfg = state.cloudConfig;
+  const provider = overrideProvider || cfg.provider || 'github';
   const pendingCount = state.ideas.filter(
     (i) => i.syncStatus === 'PENDING' || i.syncStatus === 'FAILED'
   ).length;
 
-  openSheet(`
-    <div class="sheet-head">
-      <div class="sheet-title-row"><span>☁ Cloud Sync</span></div>
-      <button id="cs-close" class="icon-btn">✕</button>
+  const githubFields = `
+    <div>
+      <label class="field-label" for="cs-gh-repo">GitHub Repository (owner/repo)</label>
+      <input id="cs-gh-repo" class="field-input" value="${escapeHtml(cfg.githubRepo || 'iron-corr/second-brain-data')}" placeholder="iron-corr/second-brain-data" />
     </div>
-    <p class="hint-text" style="margin:0;line-height:1.45">
-      Send captured sparks to your cloud API or webhook. Ideas always save offline first and sync automatically when online.
-    </p>
-    <label class="toggle-card">
-      <div>
-        <strong>Enable Cloud Sync</strong>
-        <small>${pendingCount > 0 ? `${pendingCount} idea(s) queued to send` : 'All ideas up to date'}</small>
+    <div class="sheet-row">
+      <div style="flex:0.55">
+        <label class="field-label" for="cs-gh-folder">Target Folder</label>
+        <input id="cs-gh-folder" class="field-input" value="${escapeHtml(cfg.githubFolder || 'inbox')}" placeholder="inbox" />
       </div>
-      <input id="cs-enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} />
-    </label>
+      <div style="flex:0.45">
+        <label class="field-label" for="cs-gh-branch">Branch</label>
+        <input id="cs-gh-branch" class="field-input" value="${escapeHtml(cfg.githubBranch || 'main')}" placeholder="main" />
+      </div>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <label class="field-label" for="cs-gh-token" style="margin:0">GitHub Fine-Grained Token (stored only on this device)</label>
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none">Create token ↗</a>
+      </div>
+      <input id="cs-gh-token" class="field-input" type="password" value="${escapeHtml(cfg.githubToken || '')}" placeholder="github_pat_..." />
+      <p class="hint-text" style="margin-top:6px">Scope: <strong>Only select repositories → second-brain-data</strong> · Permissions → <strong>Contents: Read and write</strong>.</p>
+    </div>
+  `;
+
+  const webhookFields = `
     <div>
       <label class="field-label" for="cs-url">Cloud Endpoint URL</label>
       <input id="cs-url" class="field-input" type="url" placeholder="https://api.yourcloud.com/v1/sparks" value="${escapeHtml(cfg.endpointUrl)}" />
@@ -1072,10 +1084,40 @@ function openCloudSettingsSheet() {
         <input id="cs-token" class="field-input" type="password" value="${escapeHtml(cfg.authHeaderValue)}" placeholder="Bearer ..." />
       </div>
     </div>
+  `;
+
+  openSheet(`
+    <div class="sheet-head">
+      <div class="sheet-title-row"><span>☁ Cloud Sync</span></div>
+      <button id="cs-close" class="icon-btn">✕</button>
+    </div>
+    <div class="segmented" id="cs-provider-switch" style="align-self:flex-start">
+      <button class="seg-btn ${provider === 'github' ? 'active' : ''}" data-cs-provider="github">GitHub Inbox</button>
+      <button class="seg-btn ${provider === 'webhook' ? 'active' : ''}" data-cs-provider="webhook">Custom API</button>
+    </div>
+    <p class="hint-text" style="margin:0;line-height:1.45">
+      ${
+        provider === 'github'
+          ? 'Commits each capture as a clean Markdown note directly into <strong>iron-corr/second-brain-data/inbox</strong>. Works offline-first and syncs automatically.'
+          : 'Send captured sparks to your custom HTTP API or webhook. Works offline-first and syncs automatically.'
+      }
+    </p>
+    <label class="toggle-card">
+      <div>
+        <strong>Enable Cloud Sync</strong>
+        <small>${pendingCount > 0 ? `${pendingCount} idea(s) queued to send` : 'All ideas up to date'}</small>
+      </div>
+      <input id="cs-enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} />
+    </label>
+    ${provider === 'github' ? githubFields : webhookFields}
     <label class="toggle-card">
       <div>
         <strong>Upload voice audio clip</strong>
-        <small>Multipart upload (JSON + audio). Turn off for JSON transcript only.</small>
+        <small>${
+          provider === 'github'
+            ? 'Also saves audio clip under inbox/audio/ and links it in the note.'
+            : 'Multipart upload (JSON + audio). Turn off for JSON transcript only.'
+        }</small>
       </div>
       <input id="cs-audio" type="checkbox" ${cfg.includeAudioFile ? 'checked' : ''} />
     </label>
@@ -1088,20 +1130,39 @@ function openCloudSettingsSheet() {
     </label>
     <div id="cs-status" class="status-banner hidden"></div>
     <div class="sheet-row">
-      <button id="cs-test" class="btn-outline flex-1">Test Endpoint</button>
+      <button id="cs-test" class="btn-outline flex-1">Test Connection</button>
       <button id="cs-sync-all" class="btn-outline flex-1">Sync All Now</button>
     </div>
     <button id="cs-save" class="btn-primary">✓ Save Cloud Settings</button>
   `);
 
-  const draft = () => ({
-    enabled: document.getElementById('cs-enabled').checked,
-    endpointUrl: document.getElementById('cs-url').value.trim(),
-    authHeaderName: document.getElementById('cs-header').value.trim() || 'Authorization',
-    authHeaderValue: document.getElementById('cs-token').value.trim(),
-    includeAudioFile: document.getElementById('cs-audio').checked,
-    autoSyncOnCapture: document.getElementById('cs-autosync').checked
+  document.getElementById('cs-provider-switch').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cs-provider]');
+    if (!btn) return;
+    const next = btn.getAttribute('data-cs-provider');
+    if (next !== provider) openCloudSettingsSheet(next);
   });
+
+  const draft = () => {
+    const base = {
+      ...state.cloudConfig,
+      provider,
+      enabled: document.getElementById('cs-enabled').checked,
+      includeAudioFile: document.getElementById('cs-audio').checked,
+      autoSyncOnCapture: document.getElementById('cs-autosync').checked
+    };
+    if (provider === 'github') {
+      base.githubRepo = document.getElementById('cs-gh-repo').value.trim();
+      base.githubFolder = document.getElementById('cs-gh-folder').value.trim();
+      base.githubBranch = document.getElementById('cs-gh-branch').value.trim();
+      base.githubToken = document.getElementById('cs-gh-token').value.trim();
+    } else {
+      base.endpointUrl = document.getElementById('cs-url').value.trim();
+      base.authHeaderName = document.getElementById('cs-header').value.trim() || 'Authorization';
+      base.authHeaderValue = document.getElementById('cs-token').value.trim();
+    }
+    return base;
+  };
 
   const statusBox = document.getElementById('cs-status');
   const setStatus = (ok, msg) => {
@@ -1112,17 +1173,22 @@ function openCloudSettingsSheet() {
   document.getElementById('cs-close').onclick = closeSheet;
 
   document.getElementById('cs-test').onclick = async () => {
-    setStatus(true, 'Testing endpoint…');
+    setStatus(true, 'Testing connection…');
     const res = await testCloudEndpoint(draft());
-    setStatus(res.ok, res.ok ? 'Connection succeeded!' : res.error);
+    setStatus(res.ok, res.ok ? res.message || 'Connection succeeded!' : res.error);
   };
 
   document.getElementById('cs-sync-all').onclick = async () => {
     state.cloudConfig = saveCloudConfig({ ...draft(), enabled: true });
     document.getElementById('cs-enabled').checked = true;
-    setStatus(true, 'Syncing unsynced ideas…');
+    setStatus(true, 'Syncing unsynced ideas to cloud…');
     await flushPendingOutbox(refreshIdeas, true);
-    setStatus(true, 'Sync sweep completed.');
+    const failed = state.ideas.filter((i) => i.syncStatus === 'FAILED');
+    if (failed.length > 0) {
+      setStatus(false, failed[0].lastSyncError || 'Some items failed to sync.');
+    } else {
+      setStatus(true, 'All ideas synced to your cloud inbox!');
+    }
     renderCloudHeaderIndicator();
   };
 
