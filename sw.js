@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spark-pwa-v1';
+const CACHE_NAME = 'capt-pwa-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const APP_SHELL = [
   './js/db.js',
   './js/sync.js',
   './js/voice.js',
+  './js/transcriber.js',
   './js/app.js'
 ];
 
@@ -35,7 +36,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests (including ?action=record / ?action=text shortcuts) serve cached index.html offline
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)

@@ -19,6 +19,7 @@ import {
   syncSingleIdea,
   testCloudEndpoint
 } from './sync.js';
+import { transcribeAudioBlob } from './transcriber.js';
 import { AudioPlaybackController, VoiceRecorderController } from './voice.js';
 
 const STATUSES = [
@@ -40,7 +41,8 @@ const state = {
   resurfaceSeed: Math.floor(Date.now() / (1000 * 60 * 60 * 12)),
   cloudConfig: loadCloudConfig(),
   playback: { activeAudioId: null, isPlaying: false, positionMs: 0, durationMs: 0 },
-  detailDirty: false
+  detailDirty: false,
+  transcribing: new Map()
 };
 
 const els = {
@@ -152,6 +154,66 @@ function shouldAutoQueueSync() {
 async function refreshIdeas() {
   state.ideas = await getAllIdeas();
   renderAll();
+}
+
+async function runAutoTranscriptionForIdea(ideaUuid, blob, overwrite = false) {
+  if (!blob) return;
+  state.transcribing.set(ideaUuid, 'Transcribing audio on-device…');
+  renderAll();
+
+  try {
+    const text = await transcribeAudioBlob(blob, (msg) => {
+      state.transcribing.set(ideaUuid, msg);
+      renderAll();
+    });
+    const latest = await getIdeaByUuid(ideaUuid);
+    if (latest && text) {
+      if (overwrite || !latest.body || !latest.body.trim()) {
+        latest.body = text;
+        latest.tags = Array.from(new Set([...(latest.tags || []), ...extractHashtags(`${latest.title}\n${text}`)]));
+        latest.updatedAt = Date.now();
+        if (shouldAutoQueueSync()) latest.syncStatus = 'PENDING';
+        await saveIdea(latest);
+        if (shouldAutoQueueSync()) flushPendingOutbox(refreshIdeas);
+        showToast('Transcript ready');
+      }
+    } else if (!text) {
+      showToast('No speech detected in clip');
+    }
+  } catch (err) {
+    showToast(`Auto-transcribe failed: ${err?.message || 'error'}`);
+  } finally {
+    state.transcribing.delete(ideaUuid);
+    await refreshIdeas();
+  }
+}
+
+async function runAutoTranscriptionForFollowUp(ideaUuid, followUpUuid, blob) {
+  if (!blob) return;
+  state.transcribing.set(followUpUuid, 'Transcribing follow-up…');
+  renderAll();
+
+  try {
+    const text = await transcribeAudioBlob(blob, (msg) => {
+      state.transcribing.set(followUpUuid, msg);
+      renderAll();
+    });
+    const latest = await getIdeaByUuid(ideaUuid);
+    const fu = latest?.followUps?.find((f) => f.clientUuid === followUpUuid);
+    if (latest && fu && text && !fu.body?.trim()) {
+      fu.body = text;
+      latest.updatedAt = Date.now();
+      if (shouldAutoQueueSync()) latest.syncStatus = 'PENDING';
+      await saveIdea(latest);
+      if (shouldAutoQueueSync()) flushPendingOutbox(refreshIdeas);
+      showToast('Follow-up transcribed');
+    }
+  } catch {
+    // Non-fatal: audio clip remains saved
+  } finally {
+    state.transcribing.delete(followUpUuid);
+    await refreshIdeas();
+  }
 }
 
 function updateOnlineBadge() {
@@ -301,6 +363,10 @@ function renderInbox() {
     else if (item.syncStatus === 'FAILED') syncBadge = `<span title="Sync failed" style="color:var(--record)">!</span>`;
 
     const footerPills = [];
+    const transcribingMsg = state.transcribing.get(item.clientUuid);
+    if (transcribingMsg) {
+      footerPills.push(`<span class="sync-pill pending">✦ ${escapeHtml(transcribingMsg)}</span>`);
+    }
     if (item.audioId) {
       footerPills.push(`
         <button class="audio-pill ${isAudioActive ? 'playing' : ''}" data-play-audio="${item.audioId}" data-dur="${item.audioDurationMs || 0}">
@@ -409,6 +475,11 @@ function renderDetail() {
                     </button>`
                   : ''
               }
+              ${
+                state.transcribing.has(fu.clientUuid)
+                  ? `<span class="sync-pill pending">✦ ${escapeHtml(state.transcribing.get(fu.clientUuid))}</span>`
+                  : ''
+              }
               ${fu.body ? `<div style="font-size:14px;line-height:1.5;white-space:pre-wrap">${escapeHtml(fu.body)}</div>` : ''}
             </div>
           `;
@@ -445,6 +516,11 @@ function renderDetail() {
                 <span id="detail-audio-dur">${formatDuration(durMs)}</span>
               </div>
             </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button id="btn-detail-transcribe" class="sync-pill ${state.transcribing.has(idea.clientUuid) ? 'pending' : ''}" ${state.transcribing.has(idea.clientUuid) ? 'disabled' : ''}>
+              ✦ ${escapeHtml(state.transcribing.get(idea.clientUuid) || (idea.body?.trim() ? 'Re-transcribe Audio' : 'Auto-Transcribe Audio'))}
+            </button>
           </div>`
         : ''
     }
@@ -651,17 +727,20 @@ async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
   const persistVoice = async (text, blob, durationMs) => {
     const audioId = blob ? `aud_${generateUuid()}` : null;
     if (audioId && blob) await saveAudioBlob(audioId, blob);
+    const trimmed = (text || '').trim();
+    const needsAutoTranscribe = Boolean(blob && !trimmed);
 
     if (isNew) {
       const now = Date.now();
-      const autoQueue = shouldAutoQueueSync();
+      const autoQueue = shouldAutoQueueSync() && !needsAutoTranscribe;
+      const clientUuid = generateUuid();
       const idea = {
-        clientUuid: generateUuid(),
+        clientUuid,
         title: '',
-        body: (text || '').trim(),
+        body: trimmed,
         inputType: 'VOICE',
         status: selectedStatus,
-        tags: extractHashtags(text || ''),
+        tags: extractHashtags(trimmed),
         isPinned: false,
         isArchived: false,
         audioId,
@@ -675,30 +754,53 @@ async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
         updatedAt: now
       };
       await saveIdea(idea);
-      if (autoQueue) flushPendingOutbox(refreshIdeas);
+      activeRecorder = null;
+      closeSheet();
+      await refreshIdeas();
+
+      if (needsAutoTranscribe) {
+        showToast('Saved — auto-transcribing voice…');
+        runAutoTranscriptionForIdea(clientUuid, blob, false);
+      } else {
+        if (autoQueue) flushPendingOutbox(refreshIdeas);
+        showToast('Voice spark saved');
+      }
+      return;
     } else if (state.selectedIdeaUuid) {
-      const idea = await getIdeaByUuid(state.selectedIdeaUuid);
+      const ideaUuid = state.selectedIdeaUuid;
+      const idea = await getIdeaByUuid(ideaUuid);
       if (idea) {
+        const followUpUuid = generateUuid();
         idea.followUps = idea.followUps || [];
         idea.followUps.push({
-          clientUuid: generateUuid(),
-          body: (text || '').trim(),
+          clientUuid: followUpUuid,
+          body: trimmed,
           inputType: 'VOICE',
           audioId,
           audioDurationMs: durationMs,
           createdAt: Date.now()
         });
         idea.updatedAt = Date.now();
-        if (shouldAutoQueueSync()) idea.syncStatus = 'PENDING';
+        if (shouldAutoQueueSync() && !needsAutoTranscribe) idea.syncStatus = 'PENDING';
         await saveIdea(idea);
-        if (shouldAutoQueueSync()) flushPendingOutbox(refreshIdeas);
+        activeRecorder = null;
+        closeSheet();
+        await refreshIdeas();
+
+        if (needsAutoTranscribe) {
+          showToast('Saved — auto-transcribing follow-up…');
+          runAutoTranscriptionForFollowUp(ideaUuid, followUpUuid, blob);
+        } else {
+          if (shouldAutoQueueSync()) flushPendingOutbox(refreshIdeas);
+          showToast('Voice follow-up added');
+        }
+        return;
       }
     }
 
     activeRecorder = null;
     closeSheet();
     await refreshIdeas();
-    showToast(isNew ? 'Voice spark saved' : 'Voice follow-up added');
   };
 
   activeRecorder = new VoiceRecorderController({
@@ -735,6 +837,30 @@ async function openVoiceCaptureSheet(target = 'NEW_IDEA') {
     liveRow.classList.add('hidden');
     finalSaveBtn.classList.remove('hidden');
     transcriptEl.focus();
+
+    if (!transcriptEl.value.trim() && res.blob) {
+      hintEl.classList.remove('hidden');
+      hintEl.textContent = 'Auto-transcribing on-device…';
+      transcribeAudioBlob(res.blob, (msg) => {
+        if (document.body.contains(hintEl)) {
+          hintEl.classList.remove('hidden');
+          hintEl.textContent = msg;
+        }
+      })
+        .then((text) => {
+          if (document.body.contains(transcriptEl) && text && !transcriptEl.value.trim()) {
+            transcriptEl.value = text;
+          }
+          if (document.body.contains(hintEl)) {
+            hintEl.textContent = text ? 'Transcript ready — edit or tap Save' : 'No speech detected';
+          }
+        })
+        .catch((err) => {
+          if (document.body.contains(hintEl)) {
+            hintEl.textContent = `Auto-transcribe unavailable: ${err?.message || 'edit manually'}`;
+          }
+        });
+    }
   };
 
   document.getElementById('vc-done-save').onclick = async () => {
@@ -1190,6 +1316,16 @@ els.detailContent.addEventListener('click', async (e) => {
     } else {
       const res = await syncSingleIdea(idea.clientUuid, refreshIdeas);
       showToast(res.ok ? 'Synced to cloud' : 'Cloud sync failed');
+    }
+    return;
+  }
+
+  if (e.target.closest('#btn-detail-transcribe')) {
+    if (idea.audioId) {
+      const blob = await getAudioBlob(idea.audioId);
+      if (blob) {
+        runAutoTranscriptionForIdea(idea.clientUuid, blob, true);
+      }
     }
     return;
   }

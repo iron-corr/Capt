@@ -19,6 +19,7 @@ export class VoiceRecorderController {
     this.waveform = new Array(36).fill(0.08);
     this.statusHint = '';
     this.error = null;
+    this.liveSpeechDisabled = false;
   }
 
   get fullTranscript() {
@@ -34,7 +35,8 @@ export class VoiceRecorderController {
       transcript: this.fullTranscript,
       waveform: this.waveform,
       statusHint: this.statusHint,
-      error: this.error
+      error: this.error,
+      liveSpeechDisabled: this.liveSpeechDisabled
     });
   }
 
@@ -46,6 +48,7 @@ export class VoiceRecorderController {
     this.waveform = new Array(36).fill(0.08);
     this.error = null;
     this.elapsedMs = 0;
+    this.liveSpeechDisabled = false;
     this.statusHint = 'Listening…';
 
     try {
@@ -146,13 +149,14 @@ export class VoiceRecorderController {
   startSpeechRecognition() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      this.statusHint = 'Recording audio (live speech-to-text not supported in this browser)';
+      this.liveSpeechDisabled = true;
+      this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
       this.emit();
       return;
     }
 
     const launchSession = () => {
-      if (!this.isRecording) return;
+      if (!this.isRecording || this.liveSpeechDisabled) return;
       try {
         const rec = new SpeechRec();
         rec.continuous = true;
@@ -178,22 +182,28 @@ export class VoiceRecorderController {
               .join(' ');
           }
           this.interimTranscript = liveInterim;
+          this.statusHint = 'Live transcribing…';
           this.emit();
         };
 
         rec.onerror = (event) => {
           if (!this.isRecording) return;
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            this.statusHint = 'Recording audio (speech recognition blocked)';
-            this.emit();
-          } else if (event.error === 'network') {
-            this.statusHint = 'Offline — recording clean audio (edit transcript anytime)';
+          const fatal = [
+            'network',
+            'not-allowed',
+            'service-not-allowed',
+            'audio-capture',
+            'language-not-supported'
+          ];
+          if (fatal.includes(event.error)) {
+            this.liveSpeechDisabled = true;
+            this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
             this.emit();
           }
         };
 
         rec.onend = () => {
-          if (!this.isRecording) return;
+          if (!this.isRecording || this.liveSpeechDisabled) return;
           if (this.interimTranscript.trim()) {
             this.committedTranscript = [this.committedTranscript.trim(), this.interimTranscript.trim()]
               .filter(Boolean)
@@ -202,13 +212,14 @@ export class VoiceRecorderController {
           }
           clearTimeout(this.restartTimer);
           this.restartTimer = setTimeout(() => {
-            if (this.isRecording) launchSession();
-          }, 220);
+            if (this.isRecording && !this.liveSpeechDisabled) launchSession();
+          }, 260);
         };
 
         rec.start();
       } catch {
-        this.statusHint = 'Recording audio…';
+        this.liveSpeechDisabled = true;
+        this.statusHint = 'Recording audio — will auto-transcribe on-device when you stop';
         this.emit();
       }
     };
@@ -271,6 +282,7 @@ export class VoiceRecorderController {
     this.elapsedMs = 0;
     this.statusHint = '';
     this.error = null;
+    this.liveSpeechDisabled = false;
     this.emit();
   }
 
